@@ -579,13 +579,8 @@
     // Get text from body but skip obvious non-content
     const body = document.body.cloneNode(true);
 
-    // Remove non-content elements
-    const removeSelectors = [
-      'script', 'style', 'noscript', 'iframe', 'svg',
-      'nav', 'aside', 'footer', 'header',
-      '[role="navigation"]', '[role="complementary"]',
-      '.sidebar', '.nav', '.menu', '.footer', '.header'
-    ];
+    // Remove only the most essential non-content (very minimal)
+    const removeSelectors = ['script', 'style', 'noscript', 'svg'];
 
     removeSelectors.forEach(selector => {
       try {
@@ -605,39 +600,78 @@
     return text;
   }
 
+  // Noise-tolerant extraction for code browsers - capture everything visible
+  function extractAllVisibleText() {
+    const body = document.body.cloneNode(true);
+
+    // Remove only scripts and styles
+    ['script', 'style', 'noscript'].forEach(tag => {
+      body.querySelectorAll(tag).forEach(el => el.remove());
+    });
+
+    // Get all text content
+    let text = body.innerText || body.textContent || '';
+
+    // Minimal cleanup - preserve structure
+    text = text
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line.length > 0)
+      .join('\n');
+
+    return text;
+  }
+
+  // Check if this is a code browser page
+  function isCodeBrowserPage() {
+    const hostname = window.location.hostname;
+    const codeHosts = ['code.amazon.com', 'github.com', 'gitlab.com', 'bitbucket.org', 'codebrowser'];
+    return codeHosts.some(h => hostname.includes(h)) ||
+           document.querySelector('.diff, .commit, .blob-code, .file-content, [class*="diff"], [class*="code-view"]');
+  }
+
   // Main extraction function
   function extractContent() {
     // Get page title
     const title = document.title || '';
     const url = window.location.href;
 
-    // Find main content
-    const mainContent = findMainContent();
+    let markdown;
 
-    // Extract content
-    let markdown = elementToMarkdown(mainContent);
+    // For code browser pages, use noise-tolerant extraction directly
+    if (isCodeBrowserPage()) {
+      // Try diff extraction first (with +/- markers)
+      markdown = extractDiffContent();
 
-    // Clean up
-    markdown = cleanMarkdown(markdown);
-    markdown = removeDuplicates(markdown);
-
-    // Check if content is too short (likely missed the real content)
-    const textLength = markdown.replace(/[#*\-_|>\s`\[\]()]/g, '').length;
-
-    if (textLength < 200) {
-      // Try code-specific extraction
-      const codeContent = extractCodeContent();
-      if (codeContent.length > markdown.length) {
-        markdown = codeContent;
+      // If diff extraction didn't get much, use noise-tolerant full text
+      if (!markdown || markdown.length < 500) {
+        markdown = extractAllVisibleText();
       }
-    }
+    } else {
+      // Standard extraction for regular pages
+      const mainContent = findMainContent();
+      markdown = elementToMarkdown(mainContent);
+      markdown = cleanMarkdown(markdown);
+      markdown = removeDuplicates(markdown);
 
-    // If still too short, use simple extraction
-    const finalTextLength = markdown.replace(/[#*\-_|>\s`\[\]()]/g, '').length;
-    if (finalTextLength < 100) {
-      const simpleText = extractSimpleText();
-      if (simpleText.length > finalTextLength * 2) {
-        markdown = simpleText;
+      // Check if content is too short (likely missed the real content)
+      const textLength = markdown.replace(/[#*\-_|>\s`\[\]()]/g, '').length;
+
+      if (textLength < 200) {
+        // Try code-specific extraction
+        const codeContent = extractCodeContent();
+        if (codeContent.length > markdown.length) {
+          markdown = codeContent;
+        }
+      }
+
+      // If still too short, use simple extraction
+      const finalTextLength = markdown.replace(/[#*\-_|>\s`\[\]()]/g, '').length;
+      if (finalTextLength < 100) {
+        const simpleText = extractSimpleText();
+        if (simpleText.length > finalTextLength * 2) {
+          markdown = simpleText;
+        }
       }
     }
 
@@ -671,16 +705,9 @@
   }
 
   // Execute and return result - with optional delay for dynamic content
-  // Check if this looks like a code browser page
-  const isCodeBrowserPage = window.location.hostname.includes('code.amazon.com') ||
-                            window.location.hostname.includes('github.com') ||
-                            window.location.hostname.includes('gitlab.com') ||
-                            window.location.hostname.includes('bitbucket.org') ||
-                            document.querySelector('.diff, .commit, .blob-code, .file-content');
-
-  if (isCodeBrowserPage) {
-    // Use retry logic for code pages
-    return waitForContent(5, 800);
+  if (isCodeBrowserPage()) {
+    // Use retry logic for code pages (wait for content to load)
+    return waitForContent(3, 1000);
   }
 
   return extractContent();
